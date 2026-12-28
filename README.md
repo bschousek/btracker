@@ -6,6 +6,18 @@ Track a solar-powered WSPR pico balloon and forecast where it goes next.
 - **Winds** come from NOAA GFS via the free [Open-Meteo](https://open-meteo.com) API.
 - Everything is kept in one SQLite file, `pico.db`, so any map can be redrawn later.
 
+## Why this exists
+
+This project is a step toward automating the whole data pipeline for following a pico balloon: from spots, to positions, to forecasts, to maps.
+
+We used to run trajectories with NOAA's HYSPLIT. That needed clumsy manual steps and large meteorology downloads, often gigabytes per run. So we are trying [Open-Meteo](https://open-meteo.com) instead. Its API serves GFS winds only for the points a path actually reaches, so a run downloads a few megabytes.
+
+The pipeline also aims to be:
+
+- **Persistent:** spots, fixes, forecasts and overnight gap tracks are all kept in `pico.db`, not scattered across files.
+- **Repeatable:** every row is timestamped and each forecast records the GFS cycle it used, so a past map can be rebuilt as of its time.
+- **Within Open-Meteo's free limits:** downloads are cached by GFS cycle and only re-fetched when a new cycle could change the answer, so routine use stays well under the daily quota.
+
 ![Where the model takes her next](examples/bernie/next.png)
 
 ## Example: Bernie (W0JH)
