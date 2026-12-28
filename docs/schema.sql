@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS gap (
     next_tx_id    INTEGER REFERENCES transmission(id),   -- NULL: still silent
     start_utc     TEXT NOT NULL,        -- time of last_tx
     end_utc       TEXT,                 -- time of next_tx
+    checked_cycle TEXT,                 -- newest GFS cycle tried that changed nothing
     created_utc   TEXT NOT NULL,
     updated_utc   TEXT,
     UNIQUE (balloon_id, last_tx_id)

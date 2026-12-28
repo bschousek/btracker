@@ -194,6 +194,7 @@ Each silence longer than 3 h. `UNIQUE(balloon_id, last_tx_id)`.
 | last_tx_id | INTEGER FK | last fix before the silence |
 | next_tx_id | INTEGER FK | first fix after; NULL while still silent |
 | start_utc, end_utc | TEXT | times of those fixes |
+| checked_cycle | TEXT | newest GFS cycle that was tried and changed nothing, so it isn't tried again |
 | created_utc, updated_utc | TEXT | |
 
 ## gap_track

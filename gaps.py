@@ -37,7 +37,8 @@ from predict import (OpenMeteo, RateLimited, WeatherError, parse_utc,
 
 GAP_HOURS = 3.0
 OPEN_GAP_LOOKAHEAD_H = 24       # an open gap's track runs this far past now
-SETTLE_HOURS = 12               # cycles this long after a gap change nothing
+SETTLE_HOURS = 12               # winds this long past are settled: a track
+                                # made this long after a gap ended is final
 RADIUS_KM = 50.0
 KM_PER_HOUR = 15.0
 FMT = "%Y-%m-%d %H:%M"
@@ -132,17 +133,28 @@ def add_track(con, gap_id, kind, method, forecast_id, miss, points):
     return v
 
 
+def _cycle(text):
+    return datetime.strptime(text, "%Y-%m-%d %Hz").replace(
+        tzinfo=timezone.utc) if text else None
+
+
 def needs_rerun(raw, gap, now, cycle):
-    """True if there's no raw track, or a newer GFS cycle than the raw
-    track's could still improve the winds over the gap."""
+    """True if there's no raw track, or a newer GFS cycle could still change
+    it: some of the winds it used over the gap were forecasts, not yet
+    settled past weather (Open-Meteo's past hours don't change with newer
+    cycles, give or take the last few)."""
     if raw is None:
         return True
-    f_cycle = datetime.strptime(raw["gfs_cycle"], "%Y-%m-%d %Hz").replace(
-        tzinfo=timezone.utc) if raw["gfs_cycle"] else None
+    f_cycle = _cycle(raw["gfs_cycle"])
     if f_cycle is None or cycle <= f_cycle:
         return False
-    end = parse_utc(gap["end_utc"]) if gap["end_utc"] else now
-    return f_cycle < end + timedelta(hours=SETTLE_HOURS)
+    checked = _cycle(gap["checked_cycle"])
+    if checked is not None and cycle <= checked:
+        return False                 # already tried this cycle: no change
+    if gap["end_utc"] is None:
+        return True                  # still silent: the gap runs into the forecast
+    made = parse_utc(raw["made_utc"][:16])
+    return made < parse_utc(gap["end_utc"]) + timedelta(hours=SETTLE_HOURS)
 
 
 def gap_alt(con, b, gap, t0):
@@ -173,6 +185,18 @@ def rerun(con, b, gap, now, quiet=True):
                 start_tx_id=tx["id"],
                 notes="gap %d (%s to %s)" % (gap["id"], gap["start_utc"],
                                              gap["end_utc"] or "now"))
+    prev = newest(con, gap["id"], "raw")
+    if prev is not None:
+        old = con.execute("SELECT time_utc, lat, lon FROM forecast_point WHERE "
+                          "forecast_id = ? ORDER BY time_utc",
+                          (prev["forecast_id"],)).fetchall()
+        if len(old) == len(pts) and all(
+                o["time_utc"] == t.strftime("%Y-%m-%d %H:%M")
+                and abs(o["lat"] - la) < 1e-4 and abs(o["lon"] - lo) < 1e-4
+                for o, (t, la, lo, _) in zip(old, pts)):
+            con.execute("UPDATE gap SET checked_cycle = ?, updated_utc = ? "
+                        "WHERE id = ?", (meta["gfs_cycle"], db.now_utc(), gap["id"]))
+            return None              # same track as before: nothing to save
     fid = db.save_forecast(con, meta, pts)
     rows = [(t, la, lo, h, RADIUS_KM + KM_PER_HOUR *
              (t - t0).total_seconds() / 3600) for t, la, lo, h in pts]
@@ -216,7 +240,7 @@ def update(con, b, rerun_weather=True, quiet=True):
     cycle = OpenMeteo._model_run() if rerun_weather else None
     gaps = con.execute("SELECT * FROM gap WHERE balloon_id = ? ORDER BY "
                        "start_utc", (b["id"],)).fetchall()
-    runs = adjusted = 0
+    runs = adjusted = same = 0
     stopped = None
     for g in gaps:
         raw = newest(con, g["id"], "raw")
@@ -225,12 +249,15 @@ def update(con, b, rerun_weather=True, quiet=True):
         if rerun_weather and not stopped and needs_rerun(raw_f, g, now,
                                                          cycle):
             try:
-                rerun(con, b, g, now, quiet)
-                runs += 1
+                fid = rerun(con, b, g, now, quiet)
                 con.commit()
+                if fid is None:
+                    same += 1
+                else:
+                    runs += 1
                 if not quiet:
-                    print("  gap %d: re-ran from %s" % (g["id"],
-                                                         g["start_utc"]))
+                    print("  gap %d: re-ran from %s%s" % (
+                        g["id"], g["start_utc"], "" if fid else " (no change)"))
             except RateLimited as e:
                 stopped = str(e)
             except WeatherError as e:
@@ -244,8 +271,9 @@ def update(con, b, rerun_weather=True, quiet=True):
             adjusted += 1
             con.commit()
     n_open = sum(1 for g in gaps if g["next_tx_id"] is None)
-    print("Gaps: %d (%d open); %d re-run, %d adjusted"
-          % (len(gaps), n_open, runs, adjusted))
+    print("Gaps: %d (%d open); %d re-run, %d adjusted%s"
+          % (len(gaps), n_open, runs, adjusted,
+             ", %d unchanged (not saved)" % same if same else ""))
     if stopped:
         print(stopped)
 

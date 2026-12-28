@@ -128,6 +128,7 @@ CREATE TABLE IF NOT EXISTS gap (
     next_tx_id    INTEGER REFERENCES transmission(id),   -- NULL: still silent
     start_utc     TEXT NOT NULL,        -- time of last_tx
     end_utc       TEXT,                 -- time of next_tx
+    checked_cycle TEXT,                 -- newest GFS cycle tried that changed nothing
     created_utc   TEXT NOT NULL,
     updated_utc   TEXT,
     UNIQUE (balloon_id, last_tx_id)
@@ -177,7 +178,14 @@ def connect(path=DB_PATH):
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA)
+    for table, col, decl in MIGRATIONS:
+        if col not in [r[1] for r in con.execute(f"PRAGMA table_info({table})")]:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     return con
+
+
+# Columns added after a database was first created: (table, column, type).
+MIGRATIONS = [("gap", "checked_cycle", "TEXT")]
 
 
 def balloon(con, name_or_call):
