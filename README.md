@@ -20,6 +20,10 @@ The pipeline also aims to be:
 
 ![Where the model takes her next](examples/bernie/next.png)
 
+### HYSPLIT vs Open-Meteo
+
+HYSPLIT is NOAA's established trajectory model, and its strengths come from that maturity. Its physics is well validated, it can follow vertical motion and hold a balloon on a pressure, density or temperature surface, it can run ensembles of slightly varied starts, and once the weather files are on disk it runs offline. The cost is the inputs: it reads NOAA's own weather file format, which comes in large global files of hundreds of megabytes to gigabytes per run. Getting a run going also meant fetching files, working with an old Fortran program, and handling outputs by hand, which is hard to automate cleanly. Open-Meteo reverses that trade. It is a simple web service that returns the same GFS weather data only for the points a path reaches, so a run downloads a few megabytes, is easy to cache, and fits naturally into a script and a database. Its weaknesses are on our side of the line: the trajectory code is our own, simpler and less tested than HYSPLIT's. It moves the balloon only sideways, with no vertical motion, on a 1° grid, and we depend on a third party's free tier, which limits daily calls and is for non-commercial use only. In our backtest neither approach had real skill beyond 2–3 days, because the uncertainty in the weather forecast itself swamps the differences between them. For a pico balloon, the convenience, repeatability and small downloads of Open-Meteo matter more than HYSPLIT's extra polish.
+
 ## Example: Bernie (W0JH)
 
 `examples/bernie/` holds a snapshot of a real flight, Bernie, launched 2026-11-27 from Lake Elmo, MN:
