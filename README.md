@@ -71,6 +71,7 @@ python gaps.py --list                         # silent periods and their tracks
 | `spots.py` | Fetches new spots from wspr.live and folds them into one row per 2-minute slot. Flags implausible altitudes; a flag set by hand is never overwritten. |
 | `predict.py` | Trajectory from GFS winds at constant pressure or constant density (`--float density`, better for a superpressure balloon). Uses RK2 with 10-minute steps on a 1° grid. Fetches only the grid points the path reaches. Winds are cached gzipped in `met_om/`, keeping the 2 newest GFS cycles. Each run is saved to the database and exported to `runs/<name>/` (CSV, KML, JSON). |
 | `gaps.py` | For each silence longer than 3 h (usually the night, when there's no solar power), runs a track from the last fix. When the balloon is heard again, spreads the miss back over the gap. Each point carries an uncertainty radius of 50 km + 15 km/h. |
+| `schema_diagram.py` | Draws `docs/schema.svg` and `.png` from the schema in `db.py`. |
 | `score.py` | Forecast error against later fixes, by lead time, by day, or per gap. |
 | `polar.py` | Polar map of the whole flight, coloured by lap, with overnight gaps and the forecast. |
 | `next_map.py` | Regional forecast map coloured by sun height at the balloon, marking the peak of each awake window. |

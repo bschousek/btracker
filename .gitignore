@@ -12,6 +12,7 @@
 !/score.py
 !/polar.py
 !/next_map.py
+!/schema_diagram.py
 !/examples/
 !/docs/
 __pycache__/

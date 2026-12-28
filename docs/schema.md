@@ -6,6 +6,10 @@ Everything lives in one SQLite file, `pico.db`, created by `db.connect()`. The f
 - **Timestamps:** every row records when it was added (`created_utc`, `fetched_utc` or `made_utc`), so a map or report can be rebuilt as of any moment.
 - **Derived values:** sun angles, laps and distances from home are computed when needed, not stored.
 
+![pico.db schema](schema.svg)
+
+The diagram ([SVG](schema.svg), [PNG](schema.png)) is drawn from `db.SCHEMA` by `python schema_diagram.py`; re-run it after changing the schema. A simpler version that GitHub draws itself:
+
 ```mermaid
 erDiagram
     balloon ||--o{ spot : "heard as"
