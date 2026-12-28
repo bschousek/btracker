@@ -61,6 +61,16 @@ def fine_track(pts, minutes=10):
     return out
 
 
+COMPARE = ["#9d4edd", "#c2410c", "#0e7490"]
+
+
+def unwrap_lons(lons):
+    """Keep a track that crosses 180 in one continuous range."""
+    if max(lons) - min(lons) > 180:
+        return [lo + 360 if lo < 0 else lo for lo in lons]
+    return lons
+
+
 def hm(t):
     return f"{t:%I:%M %p}".lstrip("0")
 
@@ -72,7 +82,13 @@ def md(t):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--balloon")
-    ap.add_argument("--forecast", type=int)
+    ap.add_argument("--forecast", type=int, nargs="+",
+                    help="forecast id(s); the first is drawn in full, the rest as "
+                         "comparison lines (default: the newest)")
+    ap.add_argument("--compare", type=int, default=0, metavar="N",
+                    help="also draw the N previous non-gap forecasts")
+    ap.add_argument("--days", type=float, default=5,
+                    help="days of forecast to show (default 5)")
     ap.add_argument("--out")
     a = ap.parse_args()
 
@@ -80,13 +96,22 @@ def main():
     b = db.balloon(con, a.balloon) if a.balloon else db.default_balloon(con)
     tz = ZoneInfo(b["display_tz"] or "UTC")
     wake = b["wake_sun_deg"] or 7
-    fc = con.execute(
-        "SELECT * FROM forecast WHERE balloon_id=? AND " +
-        ("id=?" if a.forecast else "purpose!='gap' ORDER BY made_utc DESC, id DESC LIMIT 1"),
-        (b["id"], a.forecast) if a.forecast else (b["id"],)).fetchone()
-    pts = con.execute("SELECT time_utc, lat, lon FROM forecast_point WHERE forecast_id=? "
-                      "ORDER BY time_utc", (fc["id"],)).fetchall()
-    trk = fine_track(pts)
+    ids = a.forecast or [r["id"] for r in con.execute(
+        "SELECT id FROM forecast WHERE balloon_id=? AND purpose!='gap' "
+        "ORDER BY made_utc DESC, id DESC LIMIT ?", (b["id"], 1 + a.compare))]
+    fcs = [con.execute("SELECT * FROM forecast WHERE id=?", (i,)).fetchone() for i in ids]
+    if not all(fcs):
+        raise SystemExit("No such forecast: %s" % ids)
+    fc = fcs[0]
+
+    def track(f):
+        end = (utc(f["start_utc"]) + timedelta(days=a.days)).strftime("%Y-%m-%d %H:%M")
+        pts = con.execute("SELECT time_utc, lat, lon FROM forecast_point WHERE forecast_id=? "
+                          "AND time_utc<=? ORDER BY time_utc", (f["id"], end)).fetchall()
+        return fine_track(pts)
+
+    trk = track(fc)
+    others = [(f, track(f)) for f in fcs[1:]]
     els = [sun_elev(t, la, lo) for t, la, lo in trk]
     sts = [state(e, wake) for e in els]
 
@@ -97,8 +122,9 @@ def main():
         "AND slot_utc>=? AND slot_utc<=? ORDER BY slot_utc",
         (b["id"], (t_start - timedelta(days=3)).strftime("%Y-%m-%d %H:%M"), fc["start_utc"])).fetchall()
 
-    lats = [p[1] for p in trk] + [h["lat"] for h in heard]
-    lons = [p[2] for p in trk] + [h["lon"] for h in heard]
+    allp = trk + [p for _, t in others for p in t]
+    lats = [p[1] for p in allp] + [h["lat"] for h in heard]
+    lons = unwrap_lons([p[2] for p in allp] + [h["lon"] for h in heard])
     lo0, lo1 = min(lons) - 8, max(lons) + 8
     la0, la1 = max(-80, min(lats) - 8), min(85, max(lats) + 8)
     proj = ccrs.LambertConformal(central_longitude=(lo0 + lo1) / 2,
@@ -121,6 +147,24 @@ def main():
         ax.plot([h["lon"] for h in heard], [h["lat"] for h in heard], transform=geo,
                 color=HEARD, lw=1.2, ls=(0, (4, 2)), marker="o", ms=3, zorder=4)
 
+    # comparison forecasts: thin dashed lines, end marked
+    cmp_hand = []
+    for n, (f, t) in enumerate(others):
+        col = COMPARE[n % len(COMPARE)]
+        ax.plot([p[2] for p in t], [p[1] for p in t], transform=geo, color=col, lw=1.6,
+                ls=(0, (5, 2.5)), zorder=4.5)
+        ax.plot(t[-1][2], t[-1][1], "D", ms=6, mfc="white", mec=col, mew=1.4, transform=pc,
+                zorder=6)
+        for k in range(144, len(t), 144):          # a tick each day, labelled with the date
+            lt = t[k][0].astimezone(tz)
+            ax.plot(t[k][2], t[k][1], "o", ms=4, color=col, transform=pc, zorder=6)
+            px, py = proj.transform_point(t[k][2], t[k][1], pc)
+            ax.annotate(f"{lt.month}/{lt.day}", (px, py), xytext=(0, -11),
+                        textcoords="offset points", ha="center", fontsize=7.5,
+                        color=col, fontfamily=SERIF, zorder=6)
+        cmp_hand.append((Line2D([], [], color=col, lw=1.6, ls=(0, (5, 2.5))),
+                         f"earlier: GFS {f['gfs_cycle'] or '?'} (#{f['id']})"))
+
     # forecast, in runs of the same state
     style = {"asleep": dict(color=ASLEEP, lw=1.8, ls=(0, (1, 1.6))),
              "short": dict(color=SHORT, lw=3.5, solid_capstyle="round"),
@@ -142,16 +186,34 @@ def main():
         ax.annotate("", p1, p0, arrowprops=dict(arrowstyle="-|>", color="#111",
                     mutation_scale=13, lw=0), zorder=6)
 
-    def label(x, y, text, dx, dy, bold_first=True):
+    renderer = fig.canvas.get_renderer()
+    placed = []          # display-space boxes of labels and markers already drawn
+
+    def overlaps(bb):
+        return any(bb.overlaps(o) for o in placed)
+
+    def label(x, y, text, dx, dy):
+        """Label a point, trying offsets around it until nothing overlaps."""
         px, py = proj.transform_point(x, y, pc)
         first, *rest = text.split("\n")
-        ax.annotate(first, (px, py), xytext=(dx, dy), textcoords="offset points",
-                    ha="center", va="bottom", fontsize=9.5, fontweight="bold",
-                    fontfamily=SERIF, zorder=9,
-                    arrowprops=dict(arrowstyle="-", color="#222", lw=0.8, shrinkA=0, shrinkB=5))
-        if rest:
-            ax.annotate("\n".join(rest), (px, py), xytext=(dx, dy), textcoords="offset points",
-                        ha="center", va="top", fontsize=9, fontfamily=SERIF, zorder=9)
+        cands = [(dx, dy), (0, 30), (0, -45), (85, -5), (-85, -5), (85, 30), (-85, 30),
+                 (85, -45), (-85, -45), (0, 60), (0, -75), (130, 10), (-130, 10)]
+        for cx, cy in cands:
+            arts = [ax.annotate(first, (px, py), xytext=(cx, cy), textcoords="offset points",
+                                ha="center", va="bottom", fontsize=9.5, fontweight="bold",
+                                fontfamily=SERIF, zorder=9,
+                                arrowprops=dict(arrowstyle="-", color="#222", lw=0.8,
+                                                shrinkA=0, shrinkB=5))]
+            if rest:
+                arts.append(ax.annotate("\n".join(rest), (px, py), xytext=(cx, cy),
+                                        textcoords="offset points", ha="center", va="top",
+                                        fontsize=9, fontfamily=SERIF, zorder=9))
+            boxes = [a.get_window_extent(renderer).expanded(1.05, 1.1) for a in arts]
+            if not any(overlaps(bb) for bb in boxes) or (cx, cy) == cands[-1]:
+                placed.extend(boxes)
+                return
+            for a in arts:
+                a.remove()
 
     # peak of each awake window
     i, flip = 0, 1
@@ -197,9 +259,10 @@ def main():
             Line2D([], [], color=SHORT, lw=3.5),
             Line2D([], [], color=AWAKE, lw=3.5),
             Line2D([], [], color=HEARD, lw=1.2, marker="o", ms=3)]
-    labs = ["asleep", f"sun 5–{wake:g}°, just short", f"awake, sun ≥{wake:g}°",
-            "heard, last 3 days"]
-    fig.legend(hand, labs, loc="lower left", bbox_to_anchor=(0.04, 0.035), ncol=4,
+    hand += [h for h, _ in cmp_hand]
+    labs = [f"GFS {fc['gfs_cycle'] or '?'} (#{fc['id']}):  asleep", f"sun 5–{wake:g}°, just short", f"awake, sun ≥{wake:g}°",
+            "heard, last 3 days"] + [l for _, l in cmp_hand]
+    fig.legend(hand, labs, loc="lower left", bbox_to_anchor=(0.04, 0.035), ncol=4 if not cmp_hand else 3,
                frameon=False, prop={"family": SERIF, "size": 9.5})
     mode = (f"constant density {fc['density_kgm3']:.3f} kg/m³" if fc["float_mode"] == "density"
             else f"constant pressure {fc['pressure_hpa']:.0f} hPa")

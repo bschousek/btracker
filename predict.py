@@ -574,8 +574,16 @@ def main():
     except WeatherError as e:
         sys.exit(str(e))
 
-    name = a.name or (launch.strftime("%Y%m%d_%H%M")
-                      + ("_rho" if mode == "density" else ""))
+    if a.name:
+        name = a.name
+    else:  # start time, float mode and GFS cycle; never reuse a folder
+        cyc = re.sub(r"\D", "", meta.get("gfs_cycle") or "")
+        base = (launch.strftime("%Y%m%d_%H%M")
+                + ("_rho" if mode == "density" else "")
+                + ("_gfs" + cyc if cyc else ""))
+        name, n = base, 2
+        while os.path.exists(os.path.join(HERE, "runs", name)):
+            name, n = "%s_%d" % (base, n), n + 1
     rundir = os.path.join(HERE, "runs", name)
     os.makedirs(rundir, exist_ok=True)
     write_outputs(rundir, pts, name)
