@@ -1,0 +1,5 @@
+# predict.py, spots.py, gaps.py and score.py use only the standard library.
+# The maps need:
+matplotlib>=3.8
+cartopy>=0.23
+tzdata; sys_platform == "win32"

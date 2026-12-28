@@ -1,0 +1,15 @@
+# Only the Open-Meteo tracker is tracked; everything else here is ignored.
+/*
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/db.py
+!/init_db.py
+!/spots.py
+!/predict.py
+!/gaps.py
+!/score.py
+!/polar.py
+!/next_map.py
+!/examples/
+__pycache__/
