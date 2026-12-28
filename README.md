@@ -1,4 +1,4 @@
-# pico balloon tracker
+# btracker: pico balloon tracker
 
 Track a solar-powered WSPR pico balloon and forecast where it goes next.
 
@@ -80,3 +80,7 @@ python gaps.py --list                         # silent periods and their tracks
 - Open-Meteo's free API is for non-commercial use, about 10,000 calls a day. A density run costs a few thousand.
 - Positions are Maidenhead grid-square centres, so expect about ±55 km north–south and ±80 km east–west for a 4-character grid.
 - Forecasts beyond 2–3 days are rough: in back-tests the error grew to thousands of kilometres within a week.
+
+## Author and license
+
+Brian Schousek, KB9TBB. Released under the [MIT License](LICENSE).
